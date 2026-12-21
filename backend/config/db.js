@@ -1,5 +1,16 @@
 import mongoose from "mongoose";
-export const connectDB =async ()=>{
-  await mongoose.connect("mongodb+srv://anujasiddam123_db_user:0dskEOD8Gc2CUjyA@cluster0.pferge8.mongodb.net/Expense")
-  .then(()=> console.log("DB CONNECTED"));
-}
+
+export const connectDB = async () => {
+  try {
+    if (!process.env.MONGO_URI) {
+      throw new Error("MONGO_URI is missing from environment variables");
+    }
+
+    await mongoose.connect(process.env.MONGO_URI);
+
+    console.log("DB CONNECTED");
+  } catch (error) {
+    console.error("MongoDB Connection Error:", error.message);
+    process.exit(1);
+  }
+};

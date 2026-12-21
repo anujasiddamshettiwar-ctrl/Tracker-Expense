@@ -1,36 +1,65 @@
 import expenseModel from "../models/expenseModel.js";
 import getDateRange from "../utils/dateFilter.js";
 import XLSX from "xlsx";
+import mongoose from "mongoose";
+
+// Helper function to validate expense details
+function validateExpense({ description, amount, category, date }) {
+  if (!description?.trim() || !category?.trim() || !date) {
+    return "All fields are required";
+  }
+
+  if (
+    amount === undefined ||
+    amount === null ||
+    amount === "" ||
+    !Number.isFinite(Number(amount)) ||
+    Number(amount) <= 0
+  ) {
+    return "Amount must be a valid number greater than zero";
+  }
+
+  if (isNaN(new Date(date).getTime())) {
+    return "Please enter a valid date";
+  }
+
+  return null;
+}
 
 // Add expense
 export async function addExpense(req, res) {
   const userId = req.user.id;
-
   const { description, amount, category, date } = req.body;
 
   try {
-    // Check required fields
-    if (!description || !amount || !category || !date) {
-      return res.status(400).json({
-        success: false,
-        message: "All fields are required",
-      });
-    }
-
-    // Create expense
-    const newExpense = new expenseModel({
-      userId,
+    const validationError = validateExpense({
       description,
       amount,
       category,
+      date,
+    });
+
+    if (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError,
+      });
+    }
+
+    const newExpense = new expenseModel({
+      userId,
+      description: description.trim(),
+      amount: Number(amount),
+      category: category.trim(),
       date: new Date(date),
     });
 
     await newExpense.save();
 
-    res.json({
+    res.status(201).json({
       success: true,
       message: "Expense added successfully",
+      data: newExpense,
     });
   } catch (error) {
     console.log(error);
@@ -42,11 +71,13 @@ export async function addExpense(req, res) {
   }
 }
 
-//to get expense(all)
+// Get all expenses
 export async function getAllExpense(req, res) {
   const userId = req.user.id;
+
   try {
     const expense = await expenseModel.find({ userId }).sort({ date: -1 });
+
     res.json(expense);
   } catch (error) {
     console.log(error);
@@ -63,30 +94,98 @@ export async function updateExpense(req, res) {
   const userId = req.user.id;
   const { id } = req.params;
 
-  const { description, amount } = req.body;
+  const { description, amount, category, date } = req.body;
 
   try {
-    // Find and update income belonging to logged-in user
+    // Validate MongoDB ID
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid expense ID",
+      });
+    }
+
+    const updateData = {};
+
+    // Validate description
+    if (description !== undefined) {
+      if (!description?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Description cannot be empty",
+        });
+      }
+
+      updateData.description = description.trim();
+    }
+
+    // Validate amount
+    if (amount !== undefined) {
+      if (
+        amount === null ||
+        amount === "" ||
+        !Number.isFinite(Number(amount)) ||
+        Number(amount) <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Amount must be greater than zero",
+        });
+      }
+
+      updateData.amount = Number(amount);
+    }
+
+    // Validate category
+    if (category !== undefined) {
+      if (!category?.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Category cannot be empty",
+        });
+      }
+
+      updateData.category = category.trim();
+    }
+
+    // Validate date
+    if (date !== undefined) {
+      if (!date || isNaN(new Date(date).getTime())) {
+        return res.status(400).json({
+          success: false,
+          message: "Please enter a valid date",
+        });
+      }
+
+      updateData.date = new Date(date);
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No fields provided for update",
+      });
+    }
+
     const updatedExpense = await expenseModel.findOneAndUpdate(
       { _id: id, userId },
+      { $set: updateData },
       {
-        description,
-        amount,
+        new: true,
+        runValidators: true,
       },
-      { new: true },
     );
 
-    // Income not found
     if (!updatedExpense) {
       return res.status(404).json({
         success: false,
-        message: "expense not found",
+        message: "Expense not found",
       });
     }
 
     res.json({
       success: true,
-      message: "expense updated successfully",
+      message: "Expense updated successfully",
       data: updatedExpense,
     });
   } catch (error) {
@@ -105,23 +204,28 @@ export async function deleteExpense(req, res) {
   const { id } = req.params;
 
   try {
-    // Find and delete income belonging to logged-in user
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid expense ID",
+      });
+    }
+
     const expense = await expenseModel.findOneAndDelete({
       _id: id,
       userId,
     });
 
-    // Income not found
     if (!expense) {
       return res.status(404).json({
         success: false,
-        message: "expense not found",
+        message: "Expense not found",
       });
     }
 
     return res.json({
       success: true,
-      message: "expense deleted successfully",
+      message: "Expense deleted successfully",
       expense,
     });
   } catch (error) {
@@ -134,14 +238,13 @@ export async function deleteExpense(req, res) {
   }
 }
 
-// Download income data as Excel
+// Download expense data as Excel
 export async function downloadExpenseExcel(req, res) {
   const userId = req.user.id;
 
   try {
     const expense = await expenseModel.find({ userId }).sort({ date: -1 });
 
-    // Prepare data for Excel
     const plainData = expense.map((exp) => ({
       Description: exp.description,
       Amount: exp.amount,
@@ -149,17 +252,29 @@ export async function downloadExpenseExcel(req, res) {
       Date: new Date(exp.date).toLocaleDateString(),
     }));
 
-    // Create worksheet
     const worksheet = XLSX.utils.json_to_sheet(plainData);
 
-    // Create workbook
     const workbook = XLSX.utils.book_new();
 
-    // Add worksheet to workbook
-    XLSX.utils.book_append_sheet(workbook, worksheet, "expenseModel");
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Expenses");
 
-    XLSX.writeFile(workbook, "expense_details.xlsx");
-    res.download("expense_details.xlsx");
+    // Generate Excel file in memory
+    const excelBuffer = XLSX.write(workbook, {
+      bookType: "xlsx",
+      type: "buffer",
+    });
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="expense_details.xlsx"',
+    );
+
+    res.send(excelBuffer);
   } catch (error) {
     console.log("Download expense error:", error);
 
@@ -169,12 +284,14 @@ export async function downloadExpenseExcel(req, res) {
     });
   }
 }
-// Get income overview
+
+// Get expense overview
 export async function getExpenseOverview(req, res) {
   try {
     const userId = req.user.id;
 
     const { range = "monthly" } = req.query;
+
     const { start, end } = getDateRange(range);
 
     const expense = await expenseModel
@@ -185,9 +302,12 @@ export async function getExpenseOverview(req, res) {
       .sort({ date: -1 });
 
     const totalExpense = expense.reduce((acc, cur) => acc + cur.amount, 0);
+
     const averageExpense =
       expense.length > 0 ? totalExpense / expense.length : 0;
+
     const numberOfTransactions = expense.length;
+
     const recentTransactions = expense.slice(0, 5);
 
     res.json({
